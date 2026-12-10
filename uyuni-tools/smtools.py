@@ -35,7 +35,6 @@ import sys
 import datetime
 import smtplib
 import socket
-
 import requests
 import yaml
 import time
@@ -99,7 +98,6 @@ class SMTools:
             self.hostname = self.program
         formatter = logging.Formatter('%(asctime)s | {} | %(levelname)s | %(message)s'.format(self.hostname),
                                       '%d-%m-%Y %H:%M:%S')
-
         fh = logging.FileHandler(log_name, 'a')
         fh.setLevel(CONFIGSM['loglevel']['file'].upper())
         fh.setFormatter(formatter)
@@ -179,14 +177,14 @@ class SMTools:
             smtp_connection = smtplib.SMTP(CONFIGSM['smtp']['server'])
         except Exception:
             self.fatal_error("error when sending mail")
-        datenow = datetime.datetime.now()
-        txt = ("Dear admin,\n\nThe job {} has run today at {}.".format(script, datenow))
+        timestamp_now = datetime.datetime.now()
+        txt = ("Dear admin,\n\nThe job {} has run today at {}.".format(script, timestamp_now))
         txt += "\n\nUnfortunately there have been some error\n\nPlease see the following list:\n"
         txt += self.error_text
         msg = MIMEText(txt)
         sender = CONFIGSM['smtp']['sender']
         recipients = CONFIGSM['smtp']['receivers']
-        msg['Subject'] = ("[{}] on server {} from {} has errors".format(script, self.hostname, datenow))
+        msg['Subject'] = ("[{}] on server {} from {} has errors".format(script, self.hostname, timestamp_now))
         msg['From'] = sender
         msg['To'] = ", ".join(recipients)
         try:

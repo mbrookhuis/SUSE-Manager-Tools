@@ -33,6 +33,9 @@ import datetime
 import os
 import xmlrpc.client
 import subprocess
+
+import pytz
+
 import smtools
 import time
 
@@ -53,9 +56,9 @@ def do_update_minion(updateble_patches):
     if not patches:
         smt.log_info('No update for salt-minion"')
         return
-    smt.system_scheduleapplyerrate(patches, datetime.datetime.now(), "SALT minion update", "minor")
+    smt.system_scheduleapplyerrate(patches, smtools.date_now(), "SALT minion update", "minor")
     time.sleep(20)
-    smt.system_schedulepackagerefresh(datetime.datetime.now())
+    smt.system_schedulepackagerefresh(smtools.date_now())
     return
 
 
@@ -70,8 +73,8 @@ def do_update_zypper(updateble_patches):
     if not patches:
         smt.log_info('No update for zypper"')
         return
-    smt.system_scheduleapplyerrate(patches, datetime.datetime.now(), "zypper update", "minor")
-    smt.system_schedulepackagerefresh(datetime.datetime.now())
+    smt.system_scheduleapplyerrate(patches, smtools.date_now(), "zypper update", "minor")
+    smt.system_schedulepackagerefresh(smtools.date_now())
     return
 
 
@@ -93,8 +96,8 @@ def do_upgrade(no_reboot, force_reboot):
             patchnames.append(patch.get('advisory_name'))
         smt.log_debug("The following patches are planned:")
         smt.log_debug(patchnames)
-        smt.system_scheduleapplyerrate(patches, datetime.datetime.now(), "Errata update")
-        smt.system_schedulepackagerefresh(datetime.datetime.now())
+        smt.system_scheduleapplyerrate(patches, smtools.date_now(), "Errata update")
+        smt.system_schedulepackagerefresh(smtools.date_now())
         reboot_needed_errata = True
     else:
         smt.log_info('Errata update not needed. Checking for package update')
@@ -110,8 +113,8 @@ def do_upgrade(no_reboot, force_reboot):
     if rpms:
         smt.log_debug("The following packages are planned:")
         smt.log_debug(rpmnames)
-        smt.system_schedulepackageinstall(rpms, datetime.datetime.now(), "Packages update")
-        smt.system_schedulepackagerefresh(datetime.datetime.now())
+        smt.system_schedulepackageinstall(rpms, smtools.date_now(), "Packages update")
+        smt.system_schedulepackagerefresh(smtools.date_now())
         reboot_needed_package = True
         reboot_needed_errata = True
     else:
@@ -134,10 +137,10 @@ def do_upgrade(no_reboot, force_reboot):
         smt.log_debug("Option force_reboot given")
     if not no_reboot and reboot_needed_package and reboot_needed_errata:
         update_status(smt.hostname, "running", "Performing reboot")
-        smt.system_schedulereboot(datetime.datetime.now())
+        smt.system_schedulereboot(smtools.date_now())
         time.sleep(30)
         update_status(smt.hostname, "running", "Reboot completed")
-    smt.system_schedulehardwarerefresh(datetime.datetime.now(), True)
+    smt.system_schedulehardwarerefresh(smtools.date_now(), True)
     return
 
 
@@ -185,14 +188,14 @@ def do_spmigrate(new_basechannel, no_reboot, no_dryrun):
         if no_dryrun:
             dryrun_complete = True
         else:
-            dryrun_complete = smt.system_schedulespmigration(spident, new_basechannel, checked_new_child_channels, True, datetime.datetime.now(), "SupportPack Migration dry run")
+            dryrun_complete = smt.system_schedulespmigration(spident, new_basechannel, checked_new_child_channels, True, smtools.date_now(), "SupportPack Migration dry run")
         if dryrun_complete:
             time.sleep(20)
-            result_spmig = smt.system_schedulespmigration(spident, new_basechannel, checked_new_child_channels, False, datetime.datetime.now(), "SupportPack Migration")
+            result_spmig = smt.system_schedulespmigration(spident, new_basechannel, checked_new_child_channels, False, smtools.date_now(), "SupportPack Migration")
         if result_spmig and not no_reboot:
             smt.log_info("Support Pack data completed successful, rebooting server {}".format(smt.hostname))
             update_status(smt.hostname, "running", "Performing reboot")
-            smt.system_schedulereboot(datetime.datetime.now())
+            smt.system_schedulereboot(smtools.date_now())
             update_status(smt.hostname, "running", "Reboot completed")
         elif result_spmig and no_reboot:
             smt.log_info("Support Pack data completed successful, but server {} will not be rebooted. Please reboot manually ASAP.".format(smt.hostname))
@@ -200,8 +203,8 @@ def do_spmigrate(new_basechannel, no_reboot, no_dryrun):
             message = "SP Migration failed. Please check logs."
             update_status(smt.hostname, "error", message)
             smt.log_error(message)
-        smt.system_schedulepackagerefresh(datetime.datetime.now())
-        smt.system_schedulehardwarerefresh(datetime.datetime.now())
+        smt.system_schedulepackagerefresh(smtools.date_now())
+        smt.system_schedulehardwarerefresh(smtools.date_now())
     else:
         smt.log_error("SP Migration failed. No SP update available")
 
@@ -234,7 +237,7 @@ def remove_ltss():
             continue
         else:
             new_child_channels.append(child_channel.get('label'))
-    smt.system_schedulechangechannels(smt.system_getsubscribedbasechannel().get('label'), new_child_channels, datetime.datetime.now())
+    smt.system_schedulechangechannels(smt.system_getsubscribedbasechannel().get('label'), new_child_channels, smtools.date_now())
     installed_packages = smt.system_listinstalledpackages()
     remove_packages = []
     for package in installed_packages:
@@ -244,8 +247,8 @@ def remove_ltss():
     if remove_packages:
         for x in remove_packages:
             script += "{} ".format(x)
-        smt.system_schedulescriptrun(script, 60, datetime.datetime.now())
-        smt.system_schedulepackagerefresh(datetime.datetime.now())
+        smt.system_schedulescriptrun(script, 60, smtools.date_now())
+        smt.system_schedulepackagerefresh(smtools.date_now())
     return
 
 
@@ -354,7 +357,7 @@ def do_update_script(phase):
     (script, list_channel, timeout) = read_update_script(phase, smt.hostname, script, list_channel)
     if script:
         smt.log_info("Execute {} update scripts".format(phase))
-        smt.system_schedulescriptrun("#!/bin/bash\n" + script, timeout, xmlrpc.client.DateTime(datetime.datetime.now()))
+        smt.system_schedulescriptrun("#!/bin/bash\n" + script, timeout, xmlrpc.client.DateTime(smtools.date_now()))
     else:
         smt.log_info("There is no {} update script available for server.".format(phase))
     if list_channel:
@@ -362,7 +365,7 @@ def do_update_script(phase):
         smt.system_config_addchannels(list_systems, list_channel)
         smt.log_info("Performing high state for {} state channels".format(phase))
         update_status(smt.hostname, "running", "Performing highstate")
-        smt.system_scheduleapplyhighstate(xmlrpc.client.DateTime(datetime.datetime.now()))
+        smt.system_scheduleapplyhighstate(xmlrpc.client.DateTime(smtools.date_now()))
         smt.system_config_removechannels(list_systems, list_channel)
         return True
     else:
@@ -388,7 +391,7 @@ def update_server(args):
     if args.applyconfig and not highstate_done:
         if smt.system_getdetails().get('base_entitlement') == "salt_entitled":
             update_status(smt.hostname, "running", "Performing highstate")
-            smt.system_scheduleapplyhighstate(xmlrpc.client.DateTime(datetime.datetime.now()))
+            smt.system_scheduleapplyhighstate(xmlrpc.client.DateTime(smtools.date_now()))
     (do_spm, new_basechannel) = check_for_sp_migration()
     if do_spm:
         smt.log_info("Server {} will get a SupportPack Migration to {} ".format(args.server, new_basechannel))
@@ -402,7 +405,7 @@ def update_server(args):
     if args.applyconfig and not highstate_done:
         if smt.system_getdetails().get('base_entitlement') == "salt_entitled":
             update_status(smt.hostname, "running", "Performing highstate")
-            smt.system_scheduleapplyhighstate(xmlrpc.client.DateTime(datetime.datetime.now()))
+            smt.system_scheduleapplyhighstate(xmlrpc.client.DateTime(smtools.date_now()))
     if args.post_script:
         smt.log_info("Executing script {}".format(args.post_script))
         if os.path.isfile(args.post_script.split(" ")[0]):

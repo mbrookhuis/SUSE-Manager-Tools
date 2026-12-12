@@ -105,6 +105,7 @@ class SMTools:
         WARNING: warning error
         ERROR: error
         """
+        self.timeout = CONFIGSM['suman']['timeout']
         self.hostname = hostname
         self.hostbased = hostbased
         self.program = program
@@ -263,12 +264,13 @@ class SMTools:
         sys.exit(return_code)
 
     def call(self, method_path, payload=None, http_method="POST"):
+        data = None
         if not self.authenticated:
             raise RuntimeError("Call login() before calling API endpoints.")
 
         url = "%s/%s" % (self.api_url, method_path.lstrip("/"))
         method = http_method.upper()
-
+        self.log_debug(f"Calling API endpoint: {method} {url} with payload: {payload}")
         try:
             if method == "GET":
                 resp = self.session.get(
@@ -295,11 +297,16 @@ class SMTools:
             data = resp.json()
         except MLMAPIError:
             raise
+        except requests.exceptions.Timeout as e:
+            self.fatal_error(f"API request timed out: {e}")
+        except requests.exceptions.ConnectionError as e:
+            self.fatal_error(f"Connection failed: {e}")
+        except requests.exceptions.HTTPError as e:
+            self.fatal_error(f"Server returned an error: {e}")
         except requests.exceptions.RequestException as exc:
             raise MLMAPIError("Request failed for %s: %s" % (url, exc))
         except ValueError as exc:
             raise MLMAPIError("Invalid JSON response from %s: %s" % (url, exc))
-
         return data
 
 
@@ -307,19 +314,11 @@ class SMTools:
         """
         Log in to SUSE Manager Server.
         """
-        resp = None
-        try:
-            resp = self.session.post(
-                f"{self.api_url}/auth/login",
+        resp = self.session.post(
+            f"{self.api_url}/auth/login",
                 json={"login": CONFIGSM['suman']['user'], "password": CONFIGSM['suman']['password']},
                 timeout=20,
             )
-        except requests.exceptions.Timeout as e:
-            self.fatal_error(f"Login request timed out: {e}")
-        except requests.exceptions.ConnectionError as e:
-            self.fatal_error(f"Connection failed: {e}")
-        except requests.exceptions.HTTPError as e:
-            self.fatal_error(f"Server returned an error: {e}")
         resp.raise_for_status()
         data = resp.json()
         self.authenticated = bool(
@@ -334,16 +333,9 @@ class SMTools:
         """
         Logout from SUSE Manager Server.
         """
-        try:
-            if self.authenticated:
-                self.session.post(f"{self.api_url}/auth/logout", json={}, timeout=20)
-                self.authenticated = False
-        except requests.exceptions.Timeout as e:
-            self.fatal_error(f"Logout request timed out: {e}")
-        except requests.exceptions.ConnectionError as e:
-            self.fatal_error(f"Connection failed: {e}")
-        except requests.exceptions.HTTPError as e:
-            self.fatal_error(f"Server returned an error: {e}")
+        if self.authenticated:
+            self.session.post(f"{self.api_url}/auth/logout", json={}, timeout=20)
+            self.authenticated = False
 
     def get_server_id(self, fatal=True, name=""):
         """
@@ -354,18 +346,19 @@ class SMTools:
         else:
             hostname = self.hostname
 
-        all_sid = ""
+        all_sid = []
 
-        self.call("system/getId", payload={"name": name}, http_method="GET")
+        resp = self.call("system/getId", payload={"name": hostname}, http_method="GET")
+        if resp.get("success"):
+            for item in resp.get("result"):
+                all_sid.append(int(item["id"]))
+        else:
+            raise MLMAPIError("Could not extract system IDs from getId response: %r" % (resp,))
 
-        try:
-            all_sid = self.client.system.getId(self.session, hostname)
-        except xmlrpc.client.Fault:
-            self.fatal_error("Unable to get systemid from system {}. Is this system registered?".format(hostname))
         system_id = 0
-        for x in all_sid:
+        for id in all_sid:
             if system_id == 0:
-                system_id = x.get('id')
+                system_id = id
             else:
                 if fatal:
                     self.fatal_error("Duplicate system {}. Please fix and run again.".format(hostname))

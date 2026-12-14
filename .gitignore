@@ -1,3 +1,6 @@
 .idea
 uyuni-tools/configsm.yaml
+uyuni-tools/temp.py
+uyuni-tools/test.py
+uyuni-tools/doc.py
 data

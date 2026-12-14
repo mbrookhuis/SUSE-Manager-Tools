@@ -21,6 +21,7 @@
 # 2025-06-06 M.Brookhuis - added check if the sync of the previous environment is completed.
 # 2025-07-26 M.Brookhuis - added option --all to update a given environment in all projects
 # 2025-10-28 M.Brookhuis - return error when sync status is failed
+# 2026-12-12 M.Brookhuis - Converted to HTTP API (changing from smtools to smtools2)
 #
 
 """
@@ -30,7 +31,7 @@ This program will sync the give stage
 import argparse
 import datetime
 import time
-import smtools
+import smtools2
 from argparse import RawTextHelpFormatter
 
 __smt = None
@@ -136,7 +137,7 @@ def main() -> int:
     Main section
     """
     global smt
-    smt = smtools.SMTools("sync_stage")
+    smt = smtools2.SMTools("sync_stage")
     parser = argparse.ArgumentParser(formatter_class=RawTextHelpFormatter, description=('''\
          Usage:
          sync_stage.py

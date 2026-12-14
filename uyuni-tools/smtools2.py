@@ -77,7 +77,7 @@ def date_now(set_time=None):
 class MLMAPIError(Exception):
     """Raised when an MLM HTTP API call fails or returns an error payload."""
 
-    def __init__(self, message, status_code=None, response_text=None):
+    def __init__(self, message: object, status_code: object = None, response_text: object = None) -> Any:
         super(MLMAPIError, self).__init__(message)
         self.status_code = status_code
         self.response_text = response_text
@@ -888,16 +888,12 @@ class SMTools:
             self.fatal_error("Unable to associate repository {} with channel {}".format(repo, channel))
 
     def channel_software_clone(self, channel, clone_channel, original_state):
-        try:
-            return self.client.channel.software.clone(self.session, channel, clone_channel, original_state)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: channel.software.clone')
-            self.log_debug('Value passed: ')
-            self.log_debug('  channel:        {}'.format(channel))
-            self.log_debug('  clone_channel:  {}'.format(clone_channel))
-            self.log_debug('  original_state: {}'.format(original_state))
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error('Unable to clone channel {}. Please check logs'.format(clone_channel.get('label')))
+        resp = self.call("channel/software/clone",
+                         payload={"originalLabel": channel, "channelDetails": clone_channel,
+                                  "originalState": original_state}, http_method="POST")
+        if resp.get("success"):
+            return resp.get("result")
+        raise MLMAPIError(f"Unable to clone channel {clone_channel.get('label')}. Please check logs")
 
     def channel_software_create(self, label, name, summary, archlabel, parentlabel):
         try:
@@ -953,26 +949,22 @@ class SMTools:
         return True
 
     def channel_software_getdetails(self, channel, no_fatal=False):
-        try:
-            return self.client.channel.software.getDetails(self.session, channel)
-        except xmlrpc.client.Fault as err:
-            if no_fatal:
-                return []
-            else:
-                message = ('Unable to get details of channel {}.'.format(channel))
-                self.log_debug('api-call: )channel.software.getDetails')
-                self.log_debug("Value passed: channel {}".format(channel))
-                self.log_debug("Error: \n{}".format(err))
-                self.fatal_error(message)
+        resp = self.call("channel/software/getDetails",
+                         payload={"channelLabel": channel}, http_method="GET")
+        if resp.get("success"):
+            return resp.get("result")
+        if no_fatal:
+            return []
+        else:
+            raise MLMAPIError(f"Unable to get details for channel {channel}. ")
 
     def channel_software_listchildren(self, channel):
-        try:
-            return self.client.channel.software.listChildren(self.session, channel)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: channel.software.listChildren ')
-            self.log_debug('Value passed: channel {}'.format(channel))
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error('Unable to get list child channels for base channel {}. Please check logs'.format(channel))
+        resp = self.call("channel/software/listChildren",
+                         payload={"channelLabel": channel}, http_method="GET")
+        if resp.get("success"):
+            return resp.get("result")
+        else:
+            raise MLMAPIError(f"Unable to get details for channel {channel}. ")
 
     def channel_software_mergeerrata(self, parent_channel, clone_channel):
         try:
@@ -1083,13 +1075,12 @@ class SMTools:
 
 
     def get_labels_all_basechannels(self):
-        all_channels = None
-        try:
-            all_channels = self.client.channel.listSoftwareChannels(self.session)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: )channel.listSoftwareChannels')
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error("Unable to connect SUSE Manager to login to get a list of all software channels")
+        resp = self.call("channel/listSoftwareChannels",
+                         payload={}, http_method="GET")
+        if resp.get("success"):
+            all_channels = resp.get("result")
+        else:
+            raise MLMAPIError("Unable to get list of all software basechannels")
         abcl = []
         for c in all_channels:
             if not c.get('parent_label'):
@@ -1097,15 +1088,17 @@ class SMTools:
         return abcl
 
     def get_labels_all_channels(self):
-        all_channels = None
-        try:
-            all_channels = self.client.channel.listSoftwareChannels(self.session)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: )channel.listSoftwareChannels')
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error("Unable to connect SUSE Manager to login to get a list of all software channels")
-        return [c.get('label') for c in all_channels]
-
+        resp = self.call("channel/listSoftwareChannels",
+                         payload={}, http_method="GET")
+        if resp.get("success"):
+            all_channels = resp.get("result")
+        else:
+            raise MLMAPIError("Unable to get list of all software channels")
+        acl = []
+        for c in all_channels:
+            if not c.get('parent_label'):
+                acl.append(c.get('label'))
+        return acl
     """
     API call related to contentmanagement
     """
@@ -1127,16 +1120,11 @@ class SMTools:
                 return []
 
     def contentmanagement_buildproject(self, project, build_message):
-        try:
-            return self.client.contentmanagement.buildProject(self.session, project, build_message)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: contentmanagement.buildProject')
-            self.log_debug('Value passed: ')
-            self.log_debug('  project: {}'.format(project))
-            self.log_debug('  build_message: {}'.format(build_message))
-            self.log_debug("Error: \n{}".format(err))
-            message = ('Unable to update first environment in the project {}.'.format(project))
-            self.fatal_error(message)
+        resp = self.call("contentmanagement/buildProject",
+                         payload={"projectLabel": project, "message": build_message}, http_method="POST")
+        if resp.get("success"):
+            return resp.get("result")
+        raise MLMAPIError(f"Unable to update first environment in the project {project}.")
 
     def contentmanagement_createproject(self, project, label, description):
         try:
@@ -1184,19 +1172,14 @@ class SMTools:
                 return []
 
     def contentmanagement_listprojectenvironment(self, project, no_fatal=False):
-        try:
-            return self.client.contentmanagement.listProjectEnvironments(self.session, project)
-        except xmlrpc.client.Fault as err:
-            if no_fatal:
-                return []
-            else:
-                message = ('Unable to get details of given project {}.'.format(project))
-                message += ' Does the project exist?'
-                self.log_debug('api-call: contentmanagement.listProjectEnvironments')
-                self.log_debug('Value passed: ')
-                self.log_debug('  project: {}'.format(project))
-                self.log_debug("Error: \n{}".format(err))
-                self.fatal_error(message)
+        resp = self.call("contentmanagement/listProjectEnvironment",
+                         payload={"projectLabel": project}, http_method="GET")
+        if resp.get("success"):
+            return resp.get("result")
+        if no_fatal:
+            return []
+        else:
+            raise MLMAPIError(f"Unable to get events in completes for id {action_id}. ")
 
     def contentmanagement_listprojects(self):
         try:
@@ -1235,16 +1218,11 @@ class SMTools:
                 return []
 
     def contentmanagement_promoteproject(self, project, environment):
-        try:
-            return self.client.contentmanagement.promoteProject(self.session, project, environment)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: contentmanagement.buildProject')
-            self.log_debug('Value passed: ')
-            self.log_debug('  project: {}'.format(project))
-            self.log_debug('  environment: {}'.format(environment))
-            self.log_debug("Error: \n{}".format(err))
-            message = ('Unable to update environment {} in the project {}.'.format(environment, project))
-            self.fatal_error(message)
+        resp = self.call("contentmanagement/promoteProject",
+                         payload={"projectLabel": project, "envLabel": environment}, http_method="POST")
+        if resp.get("success"):
+            return resp.get("result")
+        raise MLMAPIError(f"Unable to update environment {environment} in the project {project}.")
 
     def contentmanagement_listprojectsources(self, project):
         """
@@ -1563,41 +1541,28 @@ class SMTools:
     def schedule_listinprogresssystems(self, action_id):
         tries = 1
         while tries < 4:
-            try:
-                return self.client.schedule.listInProgressSystems(self.session, action_id)
-            except Exception as err:
-                self.log_debug('api-call: schedule.listInProgressSystems')
-                self.log_debug('Value passed: ')
-                self.log_debug('  Event ID: {}'.format(action_id))
-                self.log_debug("Error: \n{}".format(err))
-                message = 'There has been an problem to get the event status, retry in 10 seconds. The error is: \n{}'.format(
-                    err)
-                self.log_warning(message)
+            resp = self.call("schedule/listInProgressSystems", payload={"actionId": action_id}, http_method="GET")
+            if resp.get("success"):
+                return resp.get("result")
+            else:
+                self.log_warning("There has been an problem to get the event status, retry in 10 seconds.")
                 tries += 1
                 time.sleep(10)
-        self.fatal_error("Unable to get status of event. Tried 3 times. Aborting.")
+        raise MLMAPIError("Unable to get status of event. Tried 3 times. Aborting.")
 
     def schedule_listcompletedsystems(self, action_id):
-        try:
-            return self.client.schedule.listCompletedSystems(self.session, action_id)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: schedule.listCompletedSystems')
-            self.log_debug('Value passed: ')
-            self.log_debug('  Event ID: {}'.format(action_id))
-            self.log_debug("Error: \n{}".format(err))
-            message = 'Unable to get events in completes for id {}. The error is: \n{}'.format(action_id, err)
-            self.fatal_error(message)
+        resp = self.call("schedule/listInCompletedSystems",
+                         payload={"actionId": action_id}, http_method="GET")
+        if resp.get("success"):
+            return resp.get("result")
+        raise MLMAPIError(f"Unable to get events in completes for id {action_id}. ")
 
     def schedule_listfailedsystems(self, action_id):
-        try:
-            return self.client.schedule.listFailedSystems(self.session, action_id)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: schedule.listCompletedSystems')
-            self.log_debug('Value passed: ')
-            self.log_debug('  Event ID: {}'.format(action_id))
-            self.log_debug("Error: \n{}".format(err))
-            message = 'Unable to get events in failed for id {}. The error is: \n{}'.format(action_id, err)
-            self.fatal_error(message)
+        resp = self.call("schedule/listInFailedSystems",
+                         payload={"actionId": action_id}, http_method="GET")
+        if resp.get("success"):
+            return resp.get("result")
+        raise MLMAPIError(f"Unable to get events in failed for id {action_id}. ")
 
     """
     API call related to image

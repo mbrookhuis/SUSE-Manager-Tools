@@ -25,8 +25,6 @@
 """
 This library contains functions used in other modules
 """
-import json
-import ssl
 from email.mime.text import MIMEText
 import xmlrpc.client
 import logging
@@ -34,14 +32,11 @@ import os
 import sys
 import datetime
 import smtplib
-import socket
-
-import pytz
 import requests
 import yaml
 import time
-
-from pkg_resources import non_empty_lines
+from typing import Any, Optional
+sys.tracebacklimit = 0
 
 
 def load_yaml(stream):
@@ -67,8 +62,6 @@ def date_now(set_time=None):
     """
     Get current date and time in UTC format.
     """
-    #now = datetime.datetime.now(pytz.timezone(self.tz))
-    #return xmlrpc.client.DateTime(now)
     if set_time:
         return datetime.datetime.now(set_time).astimezone().isoformat()
     else:
@@ -309,6 +302,18 @@ class SMTools:
             raise MLMAPIError("Invalid JSON response from %s: %s" % (url, exc))
         return data
 
+    def do_call(self, method_path, payload=None, http_method="POST", no_fatal=False):
+        """
+        Perform API call and handle errors.
+        """
+        try:
+            resp = self.call(method_path, payload, http_method)
+            if resp.get("success"):
+                return resp.get("result")
+        except MLMAPIError as e:
+            if no_fatal:
+                return []
+            self.fatal_error(f"Method: {method_path}\nAPI call failed: {e}. Status code: {e.status_code}, Response: {e.response_text}")
 
     def suman_login(self):
         """
@@ -347,14 +352,9 @@ class SMTools:
             hostname = self.hostname
 
         all_sid = []
-
-        resp = self.call("system/getId", payload={"name": hostname}, http_method="GET")
-        if resp.get("success"):
-            for item in resp.get("result"):
-                all_sid.append(int(item["id"]))
-        else:
-            raise MLMAPIError("Could not extract system IDs from getId response: %r" % (resp,))
-
+        resp = self.do_call("system/getId", {"name": hostname}, "GET")
+        for item in resp.get("result"):
+             all_sid.append(int(item["id"]))
         system_id = 0
         for id in all_sid:
             if system_id == 0:
@@ -442,155 +442,54 @@ class SMTools:
             systemid = self.systemid
         else:
             systemid = sid
-        try:
-            return self.client.system.getDetails(self.session, systemid)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: system.getDetails')
-            self.log_debug('Value passed: ')
-            self.log_debug('  system_id:  {}'.format(systemid))
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error('Unable to get details for server. Error: \n{}'.format(err))
+        return self.do_call("system/getDetails", {"sid": systemid}, "GET")
 
     def system_getname(self, id):
-        try:
-            return self.client.system.getName(self.session, id)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: system.getName')
-            self.log_debug('Value passed: ')
-            self.log_debug('  system_id:  {}'.format(id))
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error('Unable to get hostname for server with ID {}.'.format(id))
+        return self.do_call("system/getName", {"sid": id}, "GET")
 
     def system_delete(self, cleanup="NO_CLEANUP"):
-        try:
-            return self.client.system.deleteSystem(self.session, self.systemid, cleanup)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: system.deleteSystem')
-            self.log_debug('Value passed: ')
-            self.log_debug('  system_id:    {}'.format(self.systemid))
-            self.log_debug('  cleanup_type: {}'.format(cleanup))
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error('Unable to delete host {}.'.format(self.hostname))
+        return self.do_call("system/deleteSystem",
+                         {"sid": self.systemid, "cleanupType": cleanup}, "GET")
 
     def system_listsystems(self):
-        try:
-            return self.client.system.listSystems(self.session)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: system.listSystems')
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error('Unable to get list of all systems.')
+        return self.do_call("system/listSystems", {}, "GET")
 
     def system_getrelevanterrata(self):
-        try:
-            return self.client.system.getRelevantErrata(self.session, self.systemid)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: system.getRelevantErrata')
-            self.log_debug('Value passed: ')
-            self.log_debug('  system_id:  {}'.format(self.systemid))
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error('Unable to get list of errata for server {}.'.format(self.hostname))
+        return self.do_call("system/getRelevantErrata",
+                         {"sid": self.systemid}, "GET")
 
     def system_getsubscribedbasechannel(self):
-        try:
-            return self.client.system.getSubscribedBaseChannel(self.session, self.systemid)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: system.getSubscribedBaseChannel')
-            self.log_debug('Value passed: ')
-            self.log_debug('  system_id:  {}'.format(self.systemid))
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error('Unable to get subscribed basechannel for server {}.'.format(self.hostname))
+        return self.do_call("system/getSubscribedBaseChannel", {"sid": self.systemid}, "GET")
 
     def system_listinactivesystems(self):
-        try:
-            return self.client.system.listInactiveSystems(self.session, 1)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: system.listInactiveSystems')
-            self.log_debug('Value passed: ')
-            self.log_debug('  parameter:      1')
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error(("Unable to receive list of inactive systems. Error: \n{}".format(err)))
+        return self.do_call("system/listInactiveSystems", {}, "GET")
 
     def system_listinstalledpackages(self):
-        try:
-            return self.client.system.listInstalledPackages(self.session, self.systemid)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: system.listInstalledPackages')
-            self.log_debug('Value passed: ')
-            self.log_debug('  systemid:    {}'.format(self.systemid))
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error(("Unable to receive list of installed packages. Error: \n{}".format(err)))
+        return self.do_call("system/listInstalledPackages", {"sid": self.systemid}, "GET")
 
     def system_listmigrationtargets(self):
-        try:
-            return self.client.system.listMigrationTargets(self.session, self.systemid)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: system.listMigrationTargets')
-            self.log_debug('Value passed: ')
-            self.log_debug('  system_id:      {}'.format(self.systemid))
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error(("Unable to receive SP Migration targets. Error: \n{}".format(err)))
+        return self.do_call("system/listMigrationTargets", {"sid": self.systemid}, "GET")
 
     def system_listlatestupgradablepackages(self):
-        try:
-            return self.client.system.listLatestUpgradablePackages(self.session, self.systemid)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: system.listLatestUpgradablePackages')
-            self.log_debug('Value passed: ')
-            self.log_debug('  system_id:  {}'.format(self.systemid))
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error('Unable to get list of updatable rpms for server {}.'.format(self.hostname))
+        return self.do_call("system/listLatestUpgradablePackages", {"sid": self.systemid}, "GET")
 
     def system_listsubscribedchildchannels(self):
-        try:
-            return self.client.system.listSubscribedChildChannels(self.session, self.systemid)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: system.listSubscribedChildChannels')
-            self.log_debug('Value passed: ')
-            self.log_debug('  system_id:  {}'.format(self.systemid))
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error('Unable to get subscribed child channels for server {}.'.format(self.hostname))
+        return self.do_call("system/listSubscribedChildChannels", {"sid": self.systemid}, "GET")
 
     def system_listsystemevents(self):
-        try:
-            return self.client.system.listSystemEvents(self.session, self.systemid)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: system.listSystemEvents')
-            self.log_debug('Value passed: ')
-            self.log_debug('  system_id:      {}'.format(self.systemid))
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error('Unable to list events for server {}.'.format(self.hostname))
+        return self.do_call("system/listSystemEvents", {"sid": self.systemid}, "GET")
 
     def system_obtainreactivationkey(self):
-        try:
-            return self.client.system.obtainReactivationKey(self.session, self.systemid)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: system.obtainReactivationKey')
-            self.log_debug('Value passed: ')
-            self.log_debug('  system_id:      {}'.format(self.systemid))
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error('Unable to generate reactivation key for {}.'.format(self.hostname))
+        return self.do_call("system/obtainReactivationKey", {"sid": self.systemid}, "POST")
 
     def system_scheduleapplyerrate(self, patches, date, action, errlev="fatal"):
-        """
-        :param patches: list of patch-ids to be applied
-        :param date: date when patch should be applied
-        :param action: action that is performing errata update
-        :param errlev: fatal, warning or minor
-        :return: True if errata applied, False when Failed
-        """
         self.log_info("Performing {}".format(action))
-        try:
-            schedule_id = self.client.system.scheduleApplyErrata(self.session, self.systemid, patches, date, True)[0]
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: system.scheduleApplyErrata')
-            self.log_debug('Value passed: ')
-            self.log_debug('  system_id:  {}'.format(self.systemid))
-            self.log_debug('  patches:    {}'.format(patches))
-            self.log_debug('  date:       {}'.format(date))
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error('Unable to schedule update patches for server{}.'.format(self.hostname))
-        timeout = CONFIGSM['suman']['timeout']
-        (result_failed, result_completed, result_message) = self.check_progress(schedule_id, timeout, action)
+        result = self.do_call("system/scheduleApplyErrata", {"sid": self.systemid,
+                                                             "errataIds": patches,
+                                                             "earliestOccurence": date,
+                                                             "allowModules": True}, "POST")
+        (result_failed, result_completed, result_message) = self.check_progress(result.get("actionId"),
+                                                                                CONFIGSM['suman']['timeout'], action)
         if result_completed == 1:
             self.log_info("{} completed successful.".format(action))
             return True
@@ -608,154 +507,105 @@ class SMTools:
 
     def system_scheduleapplyhighstate(self, date, test=False):
         self.log_info("Performing highstate")
-        try:
-            schedule_id = self.client.system.scheduleApplyHighstate(self.session, self.systemid, date, test)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: system.scheduleApplyHighstate')
-            self.log_debug('Value passed: ')
-            self.log_debug('  system_id:      {}'.format(self.systemid))
-            self.log_debug('  Time:           {}'.format(date))
-            self.log_debug('  Test-mode:      {}'.format(test))
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error(("Error to deploy configuration. Error: \n{}".format(err)))
+        result = self.do_call('system.scheduleApplyHighstate',
+                              {"sid": self.systemid, "earliestOccurence": date, "test": test},
+                              "POST")
         timeout = CONFIGSM['suman']['timeout']
-        (result_failed, result_completed, result_message) = self.check_progress(schedule_id, timeout, "Apply highstate")
+        (result_failed, result_completed, result_message) = self.check_progress(result.get("actionId"),
+                                                                                timeout, "Apply highstate")
         if result_completed == 1:
             self.log_info("Apply highstate completed successful.")
             return True
         else:
-            message = "Applyhighstate failed!!!!! Server {} will not be updated!\n\nThe error messages is:\n{}".format(
-                self.hostname, result_message)
-            self.error_handling('configupdate', message)
+            self.error_handling('configupdate', f"Applyhighstate failed!!!!! Server {self.hostname} "
+                                                f"will not be updated!\n\nThe error messages is:\n{result_message}")
             return False
 
     def system_scheduleapplystates(self, states, date, test=False):
         self.log_info("Performing system.scheduleApplyStates")
-        try:
-            schedule_id = self.client.system.scheduleApplyStates(self.session, self.systemid, states, date, test)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: system.scheduleApplyStates')
-            self.log_debug('Value passed: ')
-            self.log_debug('  system_id:      {}'.format(self.systemid))
-            self.log_debug('  states:         {}'.format(states))
-            self.log_debug('  Time:           {}'.format(date))
-            self.log_debug('  Test-mode:      {}'.format(test))
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error(("Error to deploy configuration. Error: \n{}".format(err)))
+        result = self.do_call('system.scheduleApplyStates',
+                              {"sid": self.systemid, "states": states, "earliestOccurence": date, "test": test},
+                              "POST")
         timeout = CONFIGSM['suman']['timeout']
-        (result_failed, result_completed, result_message) = self.check_progress(schedule_id, timeout, "Apply States")
+        (result_failed, result_completed, result_message) = self.check_progress(result.get("actionId"),
+                                                                                timeout, "Apply States")
         if result_completed == 1:
             self.log_info("Apply states completed successful.")
             return True
         else:
-            message = "Applyhighstate failed!!!!! Server {} will not be updated!\n\nThe error messages is:\n{}".format(
-                self.hostname, result_message)
-            self.error_handling('configupdate', message)
+            self.error_handling('configupdate', f"Apply stateS failed!!!!! Server {self.hostname} "
+                                                f"will not be updated!\n\nThe error messages is:\n{result_message}")
             return False
 
     def system_schedulechangechannels(self, basechannel, childchannels, date):
         self.log_info("Scheduling channel changes")
-        try:
-            schedule_id = self.client.system.scheduleChangeChannels(self.session, self.systemid, basechannel, childchannels, date)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: system.scheduleChangeChannels')
-            self.log_debug('Value passed: ')
-            self.log_debug('  system_id:     {}'.format(self.systemid))
-            self.log_debug('  basechannel:   {}'.format(basechannel))
-            self.log_debug('  childchannels: {}'.format(childchannels))
-            self.log_debug('  date:          {}'.format(date))
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error('Unable to schedule hardware refresh for server {}.'.format(self.hostname))
+        result = self.do_call("system/scheduleChangeChannels", {"sid": self.systemid,
+                                                                "baseChannelLabel": basechannel,
+                                                                "childLabels": childchannels,
+                                                                "earliestOccurence": date},
+                              "POST")
         timeout = CONFIGSM['suman']['timeout']
-        (result_failed, result_completed, result_message) = self.check_progress(schedule_id, timeout, "Change channels")
+        (result_failed, result_completed, result_message) = self.check_progress(result.get("actionId"), timeout,
+                                                                                "Change channels")
         if result_completed == 1:
             self.log_info("Channel change completed successful.")
         else:
             self.minor_error(
-                "Channel Change failed on server {}.\n\nThe error messages is:\n{}".format(self.hostname, result_message))
+                f"Channel Change failed on server {self.hostname}.\n\nThe error messages is:\n{result_message}")
 
 
     def system_schedulehardwarerefresh(self, date, nowait=False):
         self.log_info("Running Hardware refresh")
-        try:
-            schedule_id = self.client.system.scheduleHardwareRefresh(self.session, self.systemid, date)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: system.scheduleHardwareRefresh')
-            self.log_debug('Value passed: ')
-            self.log_debug('  system_id:  {}'.format(self.systemid))
-            self.log_debug('  date:  {}'.format(date))
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error('Unable to schedule hardware refresh for server {}.'.format(self.hostname))
+        result = self.do_call("system/scheduleHardwareRefresh",
+                              {"sid": self.systemid, "earliestOccurence": date},
+                                "POST")
         if nowait:
             return
         else:
             timeout = CONFIGSM['suman']['timeout']
-            (result_failed, result_completed, result_message) = self.check_progress(schedule_id, timeout,
+            (result_failed, result_completed, result_message) = self.check_progress(result.get("actionId"), timeout,
                                                                                     "Hardware Refresh")
             if result_completed == 1:
                 self.log_info("Hardware refresh completed successful.")
             else:
                 self.minor_error(
-                    "Hardware refresh failed on server {}.\n\nThe error messages is:\n{}".format(self.hostname,
-                                                                                                 result_message))
+                    f"Hardware refresh failed on server {self.hostname}.\n\nThe error messages is:\n{result_message}")
 
     def system_schedulepackageinstall(self, packages, date, action):
-        self.log_info("Running {}".format(action))
-        try:
-            schedule_id = self.client.system.schedulePackageInstall(self.session, self.systemid, packages, date)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: system.schedulePackageInstall')
-            self.log_debug('Value passed: ')
-            self.log_debug('  system_id:  {}'.format(self.systemid))
-            self.log_debug('  packages:   {}'.format(packages))
-            self.log_debug('  date:       {}'.format(date))
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error('Unable to schedule update packages for server {}.'.format(self.hostname))
+        self.log_info(f"Running {action}")
+        result = self.do_call("system/schedulePackageInstall",
+                              {"sid": self.systemid, "packageIds": packages, "earliestOccurence": date},
+                                  "POST")
         timeout = CONFIGSM['suman']['timeout']
-        (result_failed, result_completed, result_message) = self.check_progress(schedule_id, timeout, action)
+        (result_failed, result_completed, result_message) = self.check_progress(result.get("actionId"), timeout, action)
         if result_completed == 1:
-            self.log_info("{} completed successful.".format(action))
+            self.log_info(f"{action} completed successful.")
             return True
         else:
-            message = "{} failed!!!!! Server {} will not be updated!\n\nThe error messages is:\n{}".format(action,
-                                                                                                           self.hostname,
-                                                                                                           result_message)
-            self.error_handling('reboot', message)
+            self.error_handling('reboot', f"{action} failed!!!!! Server {self.hostname} will not "
+                                          f"be updated!\n\nThe error messages is:\n{result_message}")
             return False
 
     def system_schedulepackagerefresh(self, date):
         self.log_info("Running Package refresh")
-        try:
-            schedule_id = self.client.system.schedulePackageRefresh(self.session, self.systemid, date)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: system.schedulePackageRefresh')
-            self.log_debug('Value passed: ')
-            self.log_debug('  system_id:  {}'.format(self.systemid))
-            self.log_debug('  date:  {}'.format(date))
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error('Unable to schedule package refresh for server {}.'.format(self.hostname))
+        result = self.do_call("system/schedulePackageRefresh",
+                              {"sid": self.systemid, "earliestOccurence": date},
+                              "POST")
         timeout = CONFIGSM['suman']['timeout']
-        (result_failed, result_completed, result_message) = self.check_progress(schedule_id, timeout, "Package Refresh")
+        (result_failed, result_completed, result_message) = self.check_progress(result.get("actionId"), timeout, "Package Refresh")
         if result_completed == 1:
             self.log_info("Package refresh completed successful.")
         else:
             self.minor_error(
-                "Package refresh failed on server {}.\n\nThe error messages is:\n{}".format(self.hostname,
-                                                                                            result_message))
+                f"Package refresh failed on server {self.hostname}.\n\nThe error messages is:\n{result_message}")
 
     def system_schedulereboot(self, date):
         self.log_info("Rebooting server")
-        try:
-            schedule_id = self.client.system.scheduleReboot(self.session, self.systemid, date)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: system.scheduleReboot')
-            self.log_debug('Value passed: ')
-            self.log_debug('  system_id:  {}'.format(self.systemid))
-            self.log_debug('  date:       {}'.format(date))
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error('Unable to schedule reboot for server {}.'.format(self.hostname))
+        result = self.do_call("system/scheduleReboot",
+                              {"sid": self.systemid, "earliestOccurence": date},
+                              "POST")
         timeout = CONFIGSM['suman']['timeout']
-        (result_failed, result_completed, result_message) = self.check_progress(schedule_id, timeout,
+        (result_failed, result_completed, result_message) = self.check_progress(result.get("actionId"), timeout,
                                                                                 "Hardware Refresh")
         if result_completed == 1:
             self.log_info("Reboot completed successful.")
@@ -763,25 +613,18 @@ class SMTools:
             self.error_handling('reboot', "Reboot failed. Please reboot manually ASAP.")
 
     def system_schedulescriptrun(self, script, timeout, date):
-        try:
-            schedule_id = self.client.system.scheduleScriptRun(self.session, self.systemid, "root", "root", timeout,
-                                                               script, date)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: system.scheduleScriptRun')
-            self.log_debug('Value passed: ')
-            self.log_debug('  system_id:      {}'.format(self.systemid))
-            self.log_debug('  User:           root')
-            self.log_debug('  Group:          root')
-            self.log_debug('  Timeout:        {}'.format(timeout))
-            self.log_debug('  Script:         {}'.format(script))
-            self.log_debug('  Date:           {}'.format(date))
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error(("Error to run a script. Error: \n{}".format(err)))
+        result = self.do_call("system/scheduleScriptRun",
+                              {"sid": self.systemid, "username": "root", "groupname": "root",
+                               "script": script, "timeout": timeout, "earliestOccurence": date},
+                              "POST")
         action = "Script run"
         timeout = CONFIGSM['suman']['timeout']
-        (result_failed, result_completed, result_message) = self.check_progress(schedule_id, timeout, action)
+        (result_failed, result_completed, result_message) = self.check_progress(result.get("actionId"), timeout, action)
         try:
-            scriptresults = self.client.system.getScriptResults(self.session, schedule_id)
+            result = self.do_call("system/getScriptResults",
+                                         {"actionId": result.get("actionId")},
+                                         "POST")
+            scriptresults = result.get("scriptResults")
         except xmlrpc.client.Fault as err:
             scriptresults = []
         for scriptresult in scriptresults:
@@ -800,287 +643,114 @@ class SMTools:
         self.log_info("{} running for system {}".format(action, self.hostname))
         self.log_info("New basechannel will be: {}".format(basechannel))
         self.log_info("New childchannes will be: {}".format(childchannels))
-        try:
-            schedule_id = self.client.system.scheduleProductMigration(self.session, self.systemid, spident,
-                                                                      basechannel, childchannels, dryrun, True, date)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: system.scheduleSPMigration')
-            self.log_debug('Value passed: ')
-            self.log_debug('  system_id:       {}'.format(self.systemid))
-            self.log_debug('  data target {}'.format(spident))
-            self.log_debug('  basechannels:    {}'.format(basechannel))
-            self.log_debug('  childchannels:   {}'.format(childchannels))
-            self.log_debug('  dryrun:          {}'.format(dryrun))
-            self.log_debug('  date:            {}'.format(date))
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error('Unable to schedule Support Pack data for server {}.'.format(self.hostname))
-
+        result = self.do_call("system/scheduleSPMigration",
+                              {"sid": self.systemid, "targetIdent": spident, "baseChannelLabel": basechannel,
+                               "optionalChildLabels": childchannels, "dryRun": dryrun, "earliestOccurence": date},
+                              "POST")
         timeout = CONFIGSM['suman']['timeout'] - 30
         time.sleep(30)
-        (result_failed, result_completed, result_message) = self.check_progress(schedule_id, timeout, action)
+        (result_failed, result_completed, result_message) = self.check_progress(result.get("actionId"), timeout, action)
         if result_completed == 1:
             self.log_info("{} completed successful.".format(action))
             self.log_debug("Result: \n {}".format(result_message))
             return True
         else:
-            message = "{} failed!!!!! Server {} will not be updated!\n\nThe error messages is:\n{}".format(action,
-                                                                                                           self.hostname,
-                                                                                                           result_message)
-            self.error_handling('spmig', message)
+            self.error_handling('spmig', f"{action} failed!!!!! Server {self.hostname} will not be "
+                                         f"updated!\n\nThe error messages is:\n{result_message}")
             return False
 
     def system_config_set_channels(self, channels, fatal=True):
-        """
-        Setting the assiged configuration channels
-
-        :param channels: the channels to be assigned in the right order
-        :param fatal: whether to fatal error
-        :return:
-        """
-        try:
-            return self.client.system.config.setChannels(self.session, [self.systemid], channels)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: system.config.setChannels')
-            self.log_debug('Value passed: ')
-            self.log_debug(f'  system_id:  {self.systemid}')
-            self.log_debug(f'  channels:   {channels}')
-            self.log_debug(f"Error: \n{err}")
-            if fatal:
-                self.fatal_error(f'Unable set configuration channels for server {self.hostname}.')
-            else:
-                self.log_error(f'Unable set configuration channels for server {self.hostname}. Please check logs')
+        return self.do_call("system/config/setChannels",
+                            {"sid": self.systemid, "configChannelLabels": channels},
+                            "POST", no_fatal=not fatal)
 
     def system_set_group_membership(self, sgid, fatal=True):
-        """
-        Assign system to systemgroup
-
-        :param sgid: the group ID
-        :param fatal: whether to fatal error
-        :return:
-        """
-        try:
-            return self.client.system.setGroupMembership(self.session, self.systemid, int(sgid), True)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: system.setGroupMemebership')
-            self.log_debug('Value passed: ')
-            self.log_debug(f'  system_id:  {self.systemid}')
-            self.log_debug(f'  group_id:   {sgid}')
-            if fatal:
-                self.log_debug(f"Error: \n{err}")
-                self.fatal_error(f'Unable to assign group membership for server {self.hostname}.')
-            else:
-                self.log_error(f'Unable to assign group membership for server {self.hostname}. Please check logs')
-
+        return self.do_call("system/setGroupMembership",
+                            {"sid": self.systemid, "sgid": int(sgid), "member": True},
+                            "POST", no_fatal=not fatal)
 
     """
     API call related to channel.software
     """
 
     def channel_software_associaterepo(self, channel, repo):
-        try:
-            return self.client.channel.software.associateRepo(self.session, channel, repo)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: channel.software.associateRepo')
-            self.log_debug('Value passed: ')
-            self.log_debug('  channel_label:   {}'.format(channel))
-            self.log_debug('  repo_label:      {}'.format(repo))
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error("Unable to associate repository {} with channel {}".format(repo, channel))
+        return self.do_call("channel/software/associateRepo",
+                            {"channelLabel": channel, "repoLabel": repo},
+                            "POST")
 
     def channel_software_clone(self, channel, clone_channel, original_state):
-        resp = self.call("channel/software/clone",
-                         payload={"originalLabel": channel, "channelDetails": clone_channel,
-                                  "originalState": original_state}, http_method="POST")
-        if resp.get("success"):
-            return resp.get("result")
-        raise MLMAPIError(f"Unable to clone channel {clone_channel.get('label')}. Please check logs")
+        return self.do_call("channel/software/clone",
+                            {"originalLabel": channel, "channelDetails": clone_channel,
+                             "originalState": original_state}, "POST")
 
     def channel_software_create(self, label, name, summary, archlabel, parentlabel):
-        try:
-            return self.client.channel.software.create(self.session, label, name, summary, archlabel, parentlabel)
-        except xmlrpc.client.Fault as err:
-            message = ('Unable to create software channel {}.'.format(label))
-            self.log_debug('api-call: )channel.software.create')
-            self.log_debug("Value passed: ")
-            self.log_debug('  label:        {}'.format(label))
-            self.log_debug('  channel:      {}'.format(name))
-            self.log_debug('  summary:      {}'.format(summary))
-            self.log_debug('  archlabel:    {}'.format(archlabel))
-            self.log_debug('  parentlabel:  {}'.format(parentlabel))
-            self.log_debug("Error: \n{}".format(err))
-            self.fatal_error(message)
+        return self.do_call("channel/software/create",
+                            {"label": label, "name": name, "summary": summary, "archLabel": archlabel, "parentLabel": parentlabel},
+                            "POST")
 
     def channel_software_createrepo_cert(self, channel, ch_type, ch_url, ch_ca, ch_cert, ch_key, no_fatal=False):
-        try:
-            return self.client.channel.software.createRepo(self.session, channel, ch_type, ch_url, ch_ca, ch_cert,
-                                                            ch_key)
-        except xmlrpc.client.Fault as err:
-            if no_fatal:
-                return False
-            else:
-                message = ('Unable to create repository {}.'.format(channel))
-                self.log_debug('api-call: )channel.software.createRepo')
-                self.log_debug("Value passed: channel {}".format(channel))
-                self.log_debug('  repository:   {}'.format(channel))
-                self.log_debug('  type:         {}'.format(ch_type))
-                self.log_debug('  url:          {}'.format(ch_url))
-                self.log_debug('  ca:           {}'.format(ch_ca))
-                self.log_debug('  certificate:  {}'.format(ch_cert))
-                self.log_debug('  key:          {}'.format(ch_key))
-                self.log_debug("Error: \n{}".format(err))
-                self.fatal_error(message)
-        return True
+        return self.do_call("channel/software/createRepo",
+                            {"label": channel, "type": ch_type, "url": ch_url, "sslCaCert": ch_ca, "sslCliCert": ch_cert, "sslCliKey": ch_key},
+                            "POST", no_fatal=no_fatal)
 
     def channel_software_createrepo(self, channel, ch_type, ch_url, no_fatal=False):
-        try:
-            return self.client.channel.software.createRepo(self.session, channel, ch_type, ch_url)
-        except xmlrpc.client.Fault as err:
-            if no_fatal:
-                return False
-            else:
-                message = ('Unable to create repository {}.'.format(channel))
-                self.log_debug('api-call: )channel.software.createRepo')
-                self.log_debug("Value passed: channel {}".format(channel))
-                self.log_debug('  repository:   {}'.format(channel))
-                self.log_debug('  type:         {}'.format(ch_type))
-                self.log_debug('  url:          {}'.format(ch_url))
-                self.log_debug("Error: \n{}".format(err))
-                self.fatal_error(message)
-        return True
+        return self.do_call("channel/software/createRepo",
+                            {"label": channel, "type": ch_type, "url": ch_url}, "POST", no_fatal=no_fatal)
 
     def channel_software_getdetails(self, channel, no_fatal=False):
-        resp = self.call("channel/software/getDetails",
-                         payload={"channelLabel": channel}, http_method="GET")
-        if resp.get("success"):
-            return resp.get("result")
-        if no_fatal:
-            return []
-        else:
-            raise MLMAPIError(f"Unable to get details for channel {channel}. ")
+        return self.do_call("channel/software/getDetails",
+                         {"channelLabel": channel}, "GET", no_fatal)
 
     def channel_software_listchildren(self, channel):
-        resp = self.call("channel/software/listChildren",
-                         payload={"channelLabel": channel}, http_method="GET")
-        if resp.get("success"):
-            return resp.get("result")
-        else:
-            raise MLMAPIError(f"Unable to get details for channel {channel}. ")
+        return self.do_call("channel/software/listChildren",
+                         {"channelLabel": channel}, "GET")
 
     def channel_software_mergeerrata(self, parent_channel, clone_channel):
-        try:
-            return self.client.channel.software.mergeErrata(self.session, parent_channel, clone_channel)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: channel.software.mergeErrata')
-            self.log_debug('Value passed: ')
-            self.log_debug('  parent_channel: {}'.format(parent_channel))
-            self.log_debug('  clone_channel:  {}'.format(clone_channel))
-            self.log_debug("Error: \n{}".format(err))
-            self.minor_error('Unable to get errata for channel {}.'.format(clone_channel))
+        return self.do_call("channel/software/mergeErrata",
+                            {"mergeFromLabel": parent_channel, "mergeToLabel": clone_channel},
+                            "POST"
+                            )
 
     def channel_software_mergeerrata_cve(self, parent_channel, clone_channel, errata_names):
-        try:
-            return self.client.channel.software.mergeErrata(self.session, parent_channel, clone_channel, errata_names)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: channel.software.mergeErrata')
-            self.log_debug('Value passed: ')
-            self.log_debug(f'  parent_channel: {parent_channel}')
-            self.log_debug(f'  clone_channel:  {clone_channel}')
-            self.log_debug(f'  advisory_names: {errata_names}')
-            self.log_debug(f"Error: \n{err}")
-            self.fatal_error(f'Unable to get errata for channel {clone_channel}.')
+        return self.do_call("channel/software/mergeErrata",
+                            {"mergeFromLabel": parent_channel, "mergeToLabel": clone_channel, "errataNames": errata_names},
+                            "POST"
+                            )
 
     def channel_software_mergepackages(self, parent_channel, clone_channel):
-        try:
-            return self.client.channel.software.mergePackages(self.session, parent_channel, clone_channel)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: channel.software.mergePackages')
-            self.log_debug('Value passed: ')
-            self.log_debug('  parent_channel: {}'.format(parent_channel))
-            self.log_debug('  clone_channel:  {}'.format(clone_channel))
-            self.log_debug("Error: \n{}".format(err))
-            self.minor_error('Unable to get packages for channel {}.'.format(clone_channel))
+        return self.do_call("channel/software/mergePackages",
+                            {"mergeFromLabel": parent_channel, "mergeToLabel": clone_channel},
+                            "POST"
+                            )
 
     def channel_software_getrepodetails(self, channel, no_fatal=False):
-        try:
-            return self.client.channel.software.getRepoDetail(self.session, channel)
-        except xmlrpc.client.Fault as err:
-            if no_fatal:
-                return []
-            else:
-                message = ('Unable to get details of channel {}.'.format(channel))
-                self.log_debug('api-call: )channel.software.ggetRepoDetail')
-                self.log_debug("Value passed: channel {}".format(channel))
-                self.log_debug("Error: \n{}".format(err))
-                self.fatal_error(message)
+        return self.do_call("channel/software/getRepoDetail",
+                         {"repoLabel": channel}, "GET", no_fatal)
 
     def channel_software_syncrepo(self, repo, schedule):
-        try:
-            return self.client.channel.software.syncRepo(self.session, repo, schedule)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: channel.software.syncRepo')
-            self.log_debug('Value passed: ')
-            self.log_debug('  channel: {}'.format(repo))
-            self.log_debug('  cron:    {}'.format(schedule))
-            self.log_debug("Error: \n{}".format(err))
-            self.minor_error("Unable to set schedule \'{}\' for repository {}".format(schedule, repo))
+        return self.do_call("channel/software/syncRepo",
+                         {"channelLabel": repo, "cronExpr": schedule}, "POST")
 
     def channel_software_listsubscribedsystems(self, channel):
-        try:
-            return self.client.channel.software.listSubscribedSystems(self.session, channel)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: channel.software.listSubscribedSystems')
-            self.log_debug('Value passed: ')
-            self.log_debug(f'  channel: {channel}')
-            self.log_debug(f"Error: \n{err}")
-            self.minor_error(f"Unable to get subscribed systems for channel {channel}")
+        return self.do_call("channel/software/listSubscribedSystems",
+                         {"channelLabel": channel}, "GET")
 
     def channel_software_addpackages(self, channel, packages):
-        try:
-            return self.client.channel.software.addPackages(self.session, channel, packages)
-        except xmlrpc.client.Fault as err:
-            message = f'Unable to add packages to channel {channel}. The error is: \n{err}'
-            self.log_debug('api-call: channel.software.addPackages')
-            self.log_debug('Value passed: ')
-            self.log_debug(f'  channel:    {channel}')
-            self.log_debug(f"  packages:   {packages})")
-            self.log_debug(f"Error: \n{err}")
-            self.fatal_error(message)
+        return self.do_call("channel/software/addPackages",
+                         {"channelLabel": channel, "packageIds": packages}, "POST")
+
 
     def channel_software_regenerateyumcache(self, channel, force=True):
-        try:
-            return self.client.channel.software.regenerateYumCache(self.session, channel, force)
-        except xmlrpc.client.Fault as err:
-            message = f'Unable to regenerate yum cache for channel {channel}. The error is: \n{err}'
-            self.log_debug('api-call: channel.software.regenerateYumCache')
-            self.log_debug('Value passed: ')
-            self.log_debug(f'  channel:    {channel}')
-            self.log_debug(f"  force:      {force})")
-            self.log_debug(f"Error: \n{err}")
-            self.fatal_error(message)
+        return self.do_call("channel/software/regenerateYumCache",
+                         {"channelLabel": channel, "force": force}, "POST")
 
     def channel_software_listallpackages(self, channel, fatal_error=True):
-        try:
-            return self.client.channel.software.listAllPackages(self.session, channel)
-        except xmlrpc.client.Fault as err:
-            message = f'Unable to get a list of package for channel {channel}. The error is: \n{err}'
-            if fatal_error:
-                self.log_debug('api-call: channel.software.listAllPackages')
-                self.log_debug('Value passed: ')
-                self.log_debug(f'  channel:    {channel}')
-                self.log_debug(f"Error: \n{err}")
-                self.fatal_error(message)
-            else:
-                self.log_debug(message)
-                return []
-
+        return self.do_call("channel/software/listAllPackages",
+                         {"channelLabel": channel}, "GET", no_fatal=not fatal_error)
 
     def get_labels_all_basechannels(self):
-        resp = self.call("channel/listSoftwareChannels",
-                         payload={}, http_method="GET")
-        if resp.get("success"):
-            all_channels = resp.get("result")
-        else:
-            raise MLMAPIError("Unable to get list of all software basechannels")
+        all_channels = self.do_call("channel/listSoftwareChannels",
+                         {}, "GET")
         abcl = []
         for c in all_channels:
             if not c.get('parent_label'):
@@ -1088,188 +758,70 @@ class SMTools:
         return abcl
 
     def get_labels_all_channels(self):
-        resp = self.call("channel/listSoftwareChannels",
-                         payload={}, http_method="GET")
-        if resp.get("success"):
-            all_channels = resp.get("result")
-        else:
-            raise MLMAPIError("Unable to get list of all software channels")
+        all_channels = self.do_call("channel/listSoftwareChannels", {}, "GET")
         acl = []
         for c in all_channels:
             if not c.get('parent_label'):
                 acl.append(c.get('label'))
         return acl
+
     """
     API call related to contentmanagement
     """
 
     def contentmanagement_attachsource(self, project, channel, fatal=True):
-        try:
-            return self.client.contentmanagement.attachSource(self.session, project, "software", channel)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: contentmanagement.attachSource')
-            self.log_debug('Value passed: ')
-            self.log_debug('  project: {}'.format(project))
-            self.log_debug('  channel: {}'.format(channel))
-            self.log_debug("Error: \n{}".format(err))
-            message = ("unable to add channel '{}'. Skipping to project {}.".format(channel, project))
-            if fatal:
-                self.fatal_error(message)
-            else:
-                self.log_error(message)
-                return []
-
+        return self.do_call("contentmanagement/attachSource",
+                            {"project": project, "type": "software", "channel": channel},
+                            "POST",
+                            no_fatal=not fatal)
+        
     def contentmanagement_buildproject(self, project, build_message):
-        resp = self.call("contentmanagement/buildProject",
-                         payload={"projectLabel": project, "message": build_message}, http_method="POST")
-        if resp.get("success"):
-            return resp.get("result")
-        raise MLMAPIError(f"Unable to update first environment in the project {project}.")
+        return self.do_call("contentmanagement/buildProject",
+                         {"projectLabel": project, "message": build_message}, "POST")
 
     def contentmanagement_createproject(self, project, label, description):
-        try:
-            return self.client.contentmanagement.createProject(self.session, project, label, description)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: contentmanagement.createProject')
-            self.log_debug('Value passed: ')
-            self.log_debug('  project:     {}'.format(project))
-            self.log_debug('  label:       {}'.format(label))
-            self.log_debug('  description: {}'.format(description))
-            self.log_debug("Error: \n{}".format(err))
-            message = ('Unable to create project {}. Please see logs for more details'.format(project))
-            self.fatal_error(message)
+        return self.do_call("contentmanagement/createProject",
+                            {"name": project, "projectLabel": label, "description": description},
+                            "POST")
 
     def contentmanagement_createenvironment(self, project, pre_label, label, name, description):
-        try:
-            return self.client.contentmanagement.createEnvironment(self.session, project, pre_label, label, name,
-                                                                   description)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: contentmanagement.createEnvironment')
-            self.log_debug('Value passed: ')
-            self.log_debug('  project:     {}'.format(project))
-            self.log_debug('  pre-label:   {}'.format(pre_label))
-            self.log_debug('  label:       {}'.format(label))
-            self.log_debug('  name:        {}'.format(name))
-            self.log_debug('  description: {}'.format(description))
-            self.log_debug("Error: \n{}".format(err))
-            message = ('Unable to create environment {}. Please see logs for more details'.format(label))
-            self.fatal_error(message)
+        return self.do_call("contentmanagement/createEnvironment",
+                            {"projectLabel": project, "predecessorLabel": pre_label, "envLabel": label, "name": name, "description": description},
+                            "POST")
 
     def contentmanagement_detachsource(self, project, channel, fatal=True):
-        try:
-            return self.client.contentmanagement.detachSource(self.session, project, "software", channel)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: contentmanagement.detachSource')
-            self.log_debug('Value passed: ')
-            self.log_debug('  project: {}'.format(project))
-            self.log_debug('  channel: {}'.format(channel))
-            self.log_debug("Error: \n{}".format(err))
-            message = ("unable to delete channel '{}'. Skipping to project {}.".format(channel, project))
-            if fatal:
-                self.fatal_error(message)
-            else:
-                self.log_error(message)
-                return []
+        return self.do_call("contentmanagement/detachSource",
+                            {"project": project, "type": "software", "channel": channel},
+                            "POST",
+                            no_fatal=not fatal)
 
     def contentmanagement_listprojectenvironment(self, project, no_fatal=False):
-        resp = self.call("contentmanagement/listProjectEnvironment",
-                         payload={"projectLabel": project}, http_method="GET")
-        if resp.get("success"):
-            return resp.get("result")
-        if no_fatal:
-            return []
-        else:
-            raise MLMAPIError(f"Unable to get events in completes for id {action_id}. ")
+        return self.do_call("contentmanagement/listProjectEnvironments",
+                         {"projectLabel": project}, "GET", no_fatal)
 
     def contentmanagement_listprojects(self):
-        try:
-            return self.client.contentmanagement.listProjects(self.session)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: contentmanagement.listProjects')
-            self.log_debug("Error: \n{}".format(err))
-            message = 'Unable to receive a list of project.'
-            self.fatal_error(message)
+        return self.do_call("contentmanagement/listProjects", {}, "GET")
 
     def contentmanagement_lookupenvironment(self, project, env):
-        try:
-            return self.client.contentmanagement.lookupEnvironment(self.session, project, env)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: contentmanagement.listProjects')
-            self.log_debug('Value passed: ')
-            self.log_debug('  project: {}'.format(project))
-            self.log_debug('  environment: {}'.format(env))
-            self.log_debug("Error: \n{}".format(err))
-            message = ('Unable to lookup environment {} for project {}.'.format(env, project))
-            self.fatal_error(message)
+        return self.do_call("contentmanagement/lookupEnvironment",
+                            {"projectLabel": project, "envLabel": env}, "GET")
 
     def contentmanagement_lookupproject(self, project, fatal=False):
-        try:
-            return self.client.contentmanagement.lookupProject(self.session, project)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: contentmanagement.lookupProject')
-            self.log_debug('Value passed: ')
-            self.log_debug('  project: {}'.format(project))
-            self.log_debug("Error: \n{}".format(err))
-            message = ('Unable to lookup project {}.'.format(project))
-            if fatal:
-                self.fatal_error(message)
-            else:
-                self.log_error(message)
-                return []
+        return self.do_call("contentmanagement/lookupProject",
+                            {"projectLabel": project},
+                            "GET",
+                            fatal_error=not fatal)
 
     def contentmanagement_promoteproject(self, project, environment):
-        resp = self.call("contentmanagement/promoteProject",
-                         payload={"projectLabel": project, "envLabel": environment}, http_method="POST")
-        if resp.get("success"):
-            return resp.get("result")
-        raise MLMAPIError(f"Unable to update environment {environment} in the project {project}.")
+        return self.do_call("contentmanagement/promoteProject",
+                         {"projectLabel": project, "envLabel": environment}, "POST")
 
     def contentmanagement_listprojectsources(self, project):
-        """
-        List all sources associated with the given project.
-
-        Provides a list of all the sources utilized by the specified project through
-        a call to the content management API. In case of an error during the API
-        invocation, logs detailed information and raises a fatal error with an
-        appropriate message.
-
-        :param project: Identifier or name of the project for which the sources
-            need to be retrieved
-        :type project: str
-
-        :return: The list of sources associated with the specified project, as
-            returned by the API
-        :rtype: Any
-        """
-        try:
-            return self.client.contentmanagement.listProjectSources(self.session, project)
-        except xmlrpc.client.Fault as err:
-            self.log_debug('api-call: contentmanagement.listProjectSources')
-            self.log_debug('Value passed: ')
-            self.log_debug('  project: {}'.format(project))
-            self.log_debug("Error: \n{}".format(err))
-            message = ('Unable to list sources used in the project {}.'.format(project))
-            self.fatal_error(message)
+        return self.do_call("contentmanagement/listProjectSources",
+                         {"projectLabel": project}, "GET")
 
     def contentmanagement_removeenvironment(self, project, environment):
-        """
-        Remove a specified environment from a given project using the
-        content management system. This method utilizes the session and
-        client to perform the operation and logs the process and any errors
-        encountered.
 
-        :param project: The name of the project from which the environment
-            will be removed.
-        :type project: str
-        :param environment: The name of the environment to be removed.
-        :type environment: str
-        :return: The response from the `removeEnvironment` API call.
-        :rtype: Any
-        :raises xmlrpc.client.Fault: If there is an XML-RPC fault during
-            the API call.
-        :raises RuntimeError: If there is an error removing the environment,
-            logs the error and raises a fatal error message.
-        """
         try:
             return self.client.contentmanagement.removeEnvironment(self.session, project, environment)
         except xmlrpc.client.Fault as err:

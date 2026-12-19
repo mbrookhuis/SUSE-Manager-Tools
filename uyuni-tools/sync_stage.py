@@ -92,11 +92,14 @@ def update_environment(project, args):
     """
     environment_present = False
     project_details = smt.contentmanagement_listprojectenvironment(project)
+    if not project_details:
+        smt.log_error(f'Unable to get details of project {project}. Does the project exist?')
+        return False
     number_in_list = 1
     for environment_details in project_details:
         if environment_details.get('label') == args.environment.rstrip():
             environment_present = True
-            smt.log_info('Updating environment {} in the project {}.'.format(args.environment, project))
+            smt.log_info(f'Updating environment {args.environment} in the project {project}.')
             if args.backup:
                 channel_start = project + "-" + args.environment
                 all_channels_label = smt.get_labels_all_channels()
@@ -123,7 +126,7 @@ def update_environment(project, args):
                     if args.wait:
                         sync_completed(args.environment, project, args.wait)
                 else:
-                    message = ('Unable to update channel because previous environment is not ready for environment {} for project {}.'.format(args.environment, project))
+                    message = f'Unable to update channel because previous environment is not ready for environment {args.environment} for project {project}.'
                     smt.fatal_error(message)
                 break
         number_in_list += 1
